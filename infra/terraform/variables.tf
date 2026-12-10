@@ -26,7 +26,7 @@ variable "admin_ssh_cidr" {
 variable "shape" {
   description = "Shape x86-64 compatible con la imagen Ubuntu y el contenedor linux/amd64."
   type        = string
-  default     = "VM.Standard.E2.1"
+  default     = "VM.Standard.E2.1.Micro"
 }
 variable "vcn_cidr" {
   type    = string
