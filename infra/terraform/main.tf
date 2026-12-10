@@ -74,6 +74,15 @@ resource "oci_core_instance" "indie" {
   availability_domain = var.availability_domain
   display_name        = "indiefinal-ubuntu-2404"
   shape               = var.shape
+
+  dynamic "shape_config" {
+    for_each = endswith(var.shape, ".Flex") ? [1] : []
+    content {
+      ocpus         = 1
+      memory_in_gbs = 4
+    }
+  }
+
   create_vnic_details {
     subnet_id        = oci_core_subnet.indie.id
     assign_public_ip = true

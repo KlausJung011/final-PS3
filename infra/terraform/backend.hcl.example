@@ -1,5 +1,0 @@
-bucket              = "REEMPLAZAR_BUCKET_PRIVADO"
-namespace           = "REEMPLAZAR_NAMESPACE"
-region              = "sa-saopaulo-1"
-key                 = "indie-final/production.tfstate"
-config_file_profile = "DEFAULT"
