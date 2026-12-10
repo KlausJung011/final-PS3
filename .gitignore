@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.npm-cache/
+.npmrc.local
+.env
+.env.*
+*.key
+*.pem
+*.crt
+*.tfvars
+!*.tfvars.example
+*.tfstate*
+*.tfplan
+backend.hcl
+.terraform/
+__pycache__/

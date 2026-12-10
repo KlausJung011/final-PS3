@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!index.html
+!src/
+!src/*.jsx
+!src/discos.js
+!src/*.css
+!public/
+!public/concierto.png
+!infra/
+!infra/nginx/
+!infra/nginx/http.conf

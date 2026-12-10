@@ -1,0 +1,8 @@
+region                 = "sa-saopaulo-1"
+compartment_ocid       = "REEMPLAZAR_COMPARTIMENTO"
+availability_domain    = "REEMPLAZAR_AD"
+ubuntu_2404_image_ocid  = "REEMPLAZAR_IMAGEN_UBUNTU_AMD64"
+shape                  = "VM.Standard.E2.1"
+ssh_public_key         = "ssh-rsa REEMPLAZAR"
+runner_ssh_cidr        = "203.0.113.1/32"
+admin_ssh_cidr         = ""

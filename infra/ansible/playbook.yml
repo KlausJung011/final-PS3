@@ -1,0 +1,177 @@
+- name: Configurar Ubuntu y desplegar la web indie
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    project_dir: /opt/indie-final
+  pre_tasks:
+    - name: Esperar la conexión SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+    - name: Esperar cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+    - name: Recopilar datos de la VM
+      ansible.builtin.setup:
+    - name: Verificar Ubuntu 24.04 AMD64
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_version == '24.04'
+          - ansible_architecture == 'x86_64'
+
+  tasks:
+    - name: Instalar Git y herramientas del sistema
+      ansible.builtin.apt:
+        name: [ca-certificates, git, iptables, openssl]
+        state: present
+        update_cache: true
+        lock_timeout: 300
+    - name: Crear directorio de llaves de APT
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: '0755'
+    - name: Obtener la clave oficial de Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: '0644'
+    - name: Registrar el repositorio Docker para Ubuntu Noble
+      ansible.builtin.apt_repository:
+        repo: 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable'
+        filename: docker
+        state: present
+    - name: Instalar Docker Engine y Compose
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
+        state: present
+        update_cache: true
+        lock_timeout: 300
+    - name: Habilitar Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Instalar script de firewall IPv4
+      ansible.builtin.copy:
+        src: firewall.sh
+        dest: /usr/local/sbin/indie-final-firewall
+        mode: '0700'
+    - name: Instalar servicio persistente del firewall
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/indie-final-firewall.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Firewall de la web indie
+          Wants=network-online.target
+          After=network-online.target docker.service
+          Requires=docker.service
+          PartOf=docker.service
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/indie-final-firewall
+          RemainAfterExit=yes
+          [Install]
+          WantedBy=multi-user.target docker.service
+    - name: Aplicar el firewall antes de publicar puertos
+      ansible.builtin.systemd_service:
+        name: indie-final-firewall
+        daemon_reload: true
+        enabled: true
+        state: restarted
+
+    - name: Crear directorios del despliegue
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ project_dir }}'
+        - '{{ project_dir }}/tls'
+        - '{{ project_dir }}/nginx'
+    - name: Copiar Compose y Nginx de producción
+      ansible.builtin.copy:
+        src: '{{ item.src }}'
+        dest: '{{ project_dir }}/{{ item.dest }}'
+        mode: '0644'
+      loop:
+        - {src: '../../compose.prod.yml', dest: compose.prod.yml}
+        - {src: '../nginx/https.conf', dest: nginx/default.conf}
+      register: config_web
+    - name: Fijar la imagen publicada para este commit
+      ansible.builtin.copy:
+        dest: '{{ project_dir }}/.env'
+        content: "INDIE_IMAGE={{ indie_image }}\n"
+        mode: '0600'
+
+    - name: Verificar que el certificado corresponda a la IP y siga vigente
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, '{{ project_dir }}/tls/server.crt', -noout, -ext, subjectAltName, -checkend, '86400']
+      register: certificado
+      failed_when: false
+      changed_when: false
+    - name: Generar el certificado autofirmado de la demo
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -nodes
+          - -newkey
+          - rsa:3072
+          - -days
+          - '30'
+          - -keyout
+          - '{{ project_dir }}/tls/server.key'
+          - -out
+          - '{{ project_dir }}/tls/server.crt'
+          - -subj
+          - '/CN={{ public_ip }}'
+          - -addext
+          - 'subjectAltName=IP:{{ public_ip }}'
+      when: certificado.rc != 0 or ('IP Address:' + public_ip) not in certificado.stdout
+      register: nuevo_certificado
+    - name: Proteger la clave TLS
+      ansible.builtin.file:
+        path: '{{ project_dir }}/tls/server.key'
+        mode: '0600'
+
+    - name: Crear configuración temporal para autenticar el pull
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: indie-docker-
+      register: docker_config
+    - name: Descargar la imagen mediante autenticación temporal
+      environment:
+        DOCKER_CONFIG: '{{ docker_config.path }}'
+      block:
+        - name: Iniciar sesión en Docker Hub
+          ansible.builtin.command:
+            argv: [docker, login, --username, '{{ lookup("ansible.builtin.env", "DOCKER_USERNAME") }}', --password-stdin]
+            stdin: '{{ lookup("ansible.builtin.env", "DOCKER_TOKEN") }}'
+          no_log: true
+          changed_when: false
+        - name: Descargar la imagen pública o privada
+          ansible.builtin.command: docker compose -f compose.prod.yml pull
+          args:
+            chdir: '{{ project_dir }}'
+          changed_when: true
+      always:
+        - name: Borrar la autenticación temporal
+          ansible.builtin.file:
+            path: '{{ docker_config.path }}'
+            state: absent
+    - name: Levantar Nginx y esperar su comprobación de salud
+      ansible.builtin.command: docker compose -f compose.prod.yml up -d --no-build --pull never --wait --wait-timeout 120
+      args:
+        chdir: '{{ project_dir }}'
+      changed_when: true
+    - name: Recargar Nginx tras actualizar el certificado o la configuración
+      ansible.builtin.command: docker compose -f compose.prod.yml exec -T web nginx -s reload
+      args:
+        chdir: '{{ project_dir }}'
+      when: nuevo_certificado is changed or config_web is changed
+      changed_when: true

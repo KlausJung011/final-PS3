@@ -1,0 +1,11 @@
+name: indie-final
+services:
+  web:
+    image: '${INDIE_IMAGE:?Configura INDIE_IMAGE}'
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./nginx:/etc/nginx/conf.d:ro
+      - ./tls:/etc/nginx/tls:ro
